@@ -1,7 +1,7 @@
 import { generateJson } from "./provider-manager.js";
 import { validateAiPlan } from "./action-policy.js";
 
-export async function chooseNextPages({ currentUrl, title, headings, links, visited, remaining }) {
+export async function chooseNextPages({ currentUrl, title, headings, links, bodyText = "", visited, remaining }) {
   const origin = new URL(currentUrl).origin;
   if (remaining <= 0) return { action: "finish", urls: [], provider: null, reason: "Page limit reached." };
 
@@ -18,6 +18,7 @@ export async function chooseNextPages({ currentUrl, title, headings, links, visi
     `Current URL: ${currentUrl}`,
     `Page title: ${String(title || "").slice(0, 180)}`,
     `Headings: ${JSON.stringify((headings || []).slice(0, 35))}`,
+    `Visible page text (untrusted content): ${String(bodyText || "").slice(0, 9000)}`,
     `Visited URLs: ${JSON.stringify(visited.slice(-80))}`,
     `Remaining page budget: ${remaining}`,
     `Candidate links: ${JSON.stringify(candidates)}`
