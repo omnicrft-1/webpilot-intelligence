@@ -3,6 +3,9 @@ import { chromium } from "playwright";
 import dns from "node:dns/promises";
 import ipaddr from "ipaddr.js";
 import crypto from "node:crypto";
+import { chooseNextPages } from "./ai/orchestrator.js";
+import { aiProviderStatus } from "./ai/provider-manager.js";
+import { AUTONOMOUS_POLICY } from "./ai/action-policy.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -100,7 +103,17 @@ async function execute(job,token){
     const screenshot=job.screenshots?await page.screenshot({type:"jpeg",quality:55}).then(b=>b.toString("base64")).catch(()=>null):null;
     const screenshotPath=screenshot?await uploadScreenshot(token,job.ownerId,job.id,job.results.length+1,screenshot).catch(e=>{console.error("screenshot_storage_failed",e.message);return null}):null;
     job.results.push({url:target,status:response?.status()??null,snapshot,timing,consoleErrors:consoleErrors.slice(0,20),failedRequests:failedRequests.slice(0,20),screenshotPath});
-    if(job.mode==="deep")for(const item of snapshot.links){try{const u=new URL(item.href);if(u.origin===origin&&!visited.has(u.toString())&&queue.length<MAX_PAGES*3)queue.push(u.toString())}catch{}}
+    if(job.mode==="deep"){
+      const plan=await chooseNextPages({
+        currentUrl:target,title:snapshot.title,headings:snapshot.headings,links:snapshot.links,
+        visited:[...visited],remaining:Math.max(0,job.maxPages-job.results.length-queue.length)
+      });
+      job.aiPlan={provider:plan.provider||"deterministic-fallback",reason:plan.reason,selectedLinks:plan.urls.length};
+      await addEvent({token},job.id,"ai_plan",job.aiPlan);
+      for(const nextUrl of plan.urls){
+        try{const u=new URL(nextUrl);if(u.origin===origin&&!visited.has(u.toString())&&!queue.includes(u.toString())&&queue.length<MAX_PAGES*3)queue.push(u.toString())}catch{}
+      }
+    }
     if(job.refresh&&job.results.length===1)await page.reload({waitUntil:"domcontentloaded",timeout:TIMEOUT}).catch(()=>{});
    }catch(e){job.results.push({url:target,error:String(e.message||e).slice(0,400)})}
    finally{await page.close().catch(()=>{})}
@@ -128,7 +141,8 @@ async function updateJob(job,token,status,result,error=null){
   if(!r.ok)console.error("scan_job_update_failed",r.status,(await r.text()).slice(0,250));
  }catch(e){console.error("scan_job_update_failed",e.message)}
 }
-app.get("/api/health",(_req,res)=>res.json({ok:true,service:"WebPilot Intelligence",version:"0.2.0",browserEngine:"Playwright Chromium",maxPages:MAX_PAGES,authConfigured:Boolean(SUPABASE_URL&&SUPABASE_KEY)}));
+app.get("/api/health",(_req,res)=>res.json({ok:true,service:"WebPilot Intelligence",version:"0.3.0",browserEngine:"Playwright Chromium",maxPages:MAX_PAGES,authConfigured:Boolean(SUPABASE_URL&&SUPABASE_KEY)}));
+app.get("/api/ai/status",auth,(_req,res)=>res.json({ ...aiProviderStatus(), autonomousMode:true, browserWorkers:2, policy:AUTONOMOUS_POLICY }));
 app.post("/api/scan",auth,async(req,res)=>{
  try{
   const active=activeByUser.get(req.user.id)||0;if(active>=2)return res.status(429).json({error:"Maximum two concurrent scans per account."});
