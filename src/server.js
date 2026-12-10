@@ -134,7 +134,7 @@ app.post("/api/scan",auth,async(req,res)=>{
   const active=activeByUser.get(req.user.id)||0;if(active>=2)return res.status(429).json({error:"Maximum two concurrent scans per account."});
   const url=await validateUrl(String(req.body?.url||""));
   const mode=req.body?.mode==="deep"?"deep":"quick";
-  const job={id:crypto.randomUUID(),ownerId:req.user.id,url,mode,device:req.body?.device==="mobile"?"mobile":"desktop",maxPages:Math.min(MAX_PAGES,Math.max(1,Number(req.body?.maxPages||(mode==="deep"?20:1)))),autoScroll:req.body?.autoScroll!==false,screenshots:req.body?.screenshots!==false,refresh:req.body?.controlledRefresh===true,status:"queued",progress:0,createdAt:new Date().toISOString(),results:[]};
+  const job={id:crypto.randomUUID(),ownerId:req.user.id,url,mode,device:req.body?.device==="mobile"?"mobile":"desktop",maxPages:Math.min(MAX_PAGES,Math.max(1,Number(req.body?.maxPages||(mode==="deep"?20:1)))),autoScroll:req.body?.autoScroll!==false,screenshots:req.body?.screenshots===true,refresh:req.body?.controlledRefresh===true,status:"queued",progress:0,createdAt:new Date().toISOString(),results:[]};
   const row={id:job.id,owner_id:req.user.id,submitted_url:url,normalized_url:url,scan_mode:mode,status:"queued",requested_options:{device:job.device,maxPages:job.maxPages,autoScroll:job.autoScroll,screenshots:job.screenshots,controlledRefresh:job.refresh}};
   await db(req,"scan_jobs","POST",row);
   jobs.set(job.id,job);activeByUser.set(req.user.id,active+1);
@@ -160,7 +160,7 @@ app.get("/api/jobs/:id",auth,async(req,res)=>{
 app.post("/api/browser-worker/scan",auth,async(req,res)=>{
  try{
   if(!process.env.BROWSER_WORKER_URL||!process.env.BROWSER_WORKER_KEY)return res.status(503).json({error:"Browser worker is not configured."});
-  const r=await fetch(process.env.BROWSER_WORKER_URL+"/scan",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+process.env.BROWSER_WORKER_KEY},body:JSON.stringify({url:req.body?.url,max_pages:Math.min(20,Math.max(1,Number(req.body?.maxPages||5))),device:req.body?.device==="mobile"?"mobile":"desktop",auto_scroll:req.body?.autoScroll!==false,screenshots:req.body?.screenshots!==false})});
+  const r=await fetch(process.env.BROWSER_WORKER_URL+"/scan",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+process.env.BROWSER_WORKER_KEY},body:JSON.stringify({url:req.body?.url,max_pages:Math.min(20,Math.max(1,Number(req.body?.maxPages||5))),device:req.body?.device==="mobile"?"mobile":"desktop",auto_scroll:req.body?.autoScroll!==false,screenshots:req.body?.screenshots===true})});
   const data=await r.json();if(!r.ok)return res.status(r.status).json(data);res.status(202).json(data);
  }catch(e){res.status(502).json({error:"Browser worker unavailable: "+String(e.message||e).slice(0,200)})}
 });
