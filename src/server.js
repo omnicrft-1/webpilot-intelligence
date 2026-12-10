@@ -145,7 +145,7 @@ async function execute(job,token){
     job.results.push({url:target,status:response?.status()??null,snapshot,read:{initial:initialRead,buttonActions,afterRefresh:refreshedRead},timing,consoleErrors:consoleErrors.slice(0,20),failedRequests:failedRequests.slice(0,20),screenshotPath});
     if(job.mode==="deep"){
       const plan=await chooseNextPages({
-        currentUrl:target,title:snapshot.title,headings:snapshot.headings,links:snapshot.links,
+        currentUrl:target,title:snapshot.title,headings:snapshot.headings,links:snapshot.links,bodyText:initialRead.text,
         visited:[...visited],remaining:Math.max(0,job.maxPages-job.results.length-queue.length)
       });
       job.aiPlan={provider:plan.provider||"deterministic-fallback",reason:plan.reason,selectedLinks:plan.urls.length};
