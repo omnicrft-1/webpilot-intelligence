@@ -156,4 +156,20 @@ app.get("/api/jobs/:id",auth,async(req,res)=>{
   res.json({id:row.id,url:row.submitted_url,mode:row.scan_mode,status:row.status,createdAt:row.created_at,completedAt:row.completed_at,progress:row.status==="completed"?100:local?.progress||0,results,summary:saved.summary||null,error:row.error_message||local?.error||null});
  }catch(e){res.status(500).json({error:e.message})}
 });
+
+app.post("/api/browser-worker/scan",auth,async(req,res)=>{
+ try{
+  if(!process.env.BROWSER_WORKER_URL||!process.env.BROWSER_WORKER_KEY)return res.status(503).json({error:"Browser worker is not configured."});
+  const r=await fetch(process.env.BROWSER_WORKER_URL+"/scan",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+process.env.BROWSER_WORKER_KEY},body:JSON.stringify({url:req.body?.url,max_pages:Math.min(20,Math.max(1,Number(req.body?.maxPages||5))),device:req.body?.device==="mobile"?"mobile":"desktop",auto_scroll:req.body?.autoScroll!==false,screenshots:req.body?.screenshots!==false})});
+  const data=await r.json();if(!r.ok)return res.status(r.status).json(data);res.status(202).json(data);
+ }catch(e){res.status(502).json({error:"Browser worker unavailable: "+String(e.message||e).slice(0,200)})}
+});
+app.get("/api/browser-worker/jobs/:id",auth,async(req,res)=>{
+ try{
+  if(!process.env.BROWSER_WORKER_URL||!process.env.BROWSER_WORKER_KEY)return res.status(503).json({error:"Browser worker is not configured."});
+  const r=await fetch(process.env.BROWSER_WORKER_URL+"/jobs/"+encodeURIComponent(req.params.id),{headers:{Authorization:"Bearer "+process.env.BROWSER_WORKER_KEY}});
+  const data=await r.json();res.status(r.status).json(data);
+ }catch(e){res.status(502).json({error:"Browser worker unavailable: "+String(e.message||e).slice(0,200)})}
+});
+
 app.listen(PORT,"0.0.0.0",()=>console.log("WebPilot API listening on "+PORT));
