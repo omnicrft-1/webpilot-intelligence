@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { chooseNextPages } from "./ai/orchestrator.js";
 import { aiProviderStatus } from "./ai/provider-manager.js";
 import { AUTONOMOUS_POLICY } from "./ai/action-policy.js";
+import { executeSafeUiActions } from "./ai/browser-actions.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -73,31 +74,8 @@ async function readPage(page){
   url:location.href
  }));
 }
-async function interactWithSafeButtons(page){
- const blocked=/(advert|sponsor|cookie|consent|accept all|reject all|subscribe|purchase|buy now|checkout|pay|login|log in|sign in|sign out|logout|delete|remove|submit|send|confirm|transfer|download|upload|share|post|publish|book now|place order)/i;
- const candidates=await page.locator("button,[role=button]").evaluateAll(nodes=>nodes.slice(0,80).map((el,index)=>({
-  index,
-  label:(el.innerText||el.getAttribute("aria-label")||el.getAttribute("title")||"").trim().slice(0,120),
-  type:el.getAttribute("type")||"",
-  disabled:!!el.disabled,
-  visible:!!el.getClientRects().length,
-  inForm:!!el.closest("form"),
-  href:el.getAttribute("href")||""
- })));
- const actions=[];
- for(const item of candidates){
-  if(actions.length>=3)break;
-  if(!item.visible||item.disabled||item.inForm||item.href||item.type==="submit"||!item.label||blocked.test(item.label))continue;
-  try{
-   const el=page.locator("button,[role=button]").nth(item.index);
-   await el.scrollIntoViewIfNeeded({timeout:1500});
-   await el.click({timeout:1800});
-   await page.waitForTimeout(350);
-   const state=await readPage(page);
-   actions.push({label:item.label,clicked:true,afterText:state.text.slice(0,2500),url:state.url});
-  }catch{}
- }
- return actions;
+async function interactWithSafeButtons(page,pageText){
+ return executeSafeUiActions(page,pageText);
 }
 async function inspect(page){
  return page.evaluate(()=>{
@@ -133,7 +111,8 @@ async function execute(job,token){
     if(job.autoScroll)await page.evaluate(async()=>{const step=Math.max(400,Math.floor(innerHeight*.75));for(let y=0;y<document.documentElement.scrollHeight;y+=step){scrollTo(0,y);await new Promise(r=>setTimeout(r,100))}scrollTo(0,0)});
     const snapshot=await inspect(page);
     const initialRead=await readPage(page);
-    const buttonActions=await interactWithSafeButtons(page);
+    const buttonActions=await interactWithSafeButtons(page,initialRead.text);
+    await addEvent({token},job.id,"browser_actions",{actions:buttonActions.actions,provider:buttonActions.provider,fallback:buttonActions.fallback});
     const timing=await page.evaluate(()=>{const n=performance.getEntriesByType("navigation")[0];return n?{responseMs:Math.round(n.responseStart),domContentLoadedMs:Math.round(n.domContentLoadedEventEnd),loadMs:Math.round(n.loadEventEnd)}:{}});
     const screenshot=job.screenshots?await page.screenshot({type:"jpeg",quality:55}).then(b=>b.toString("base64")).catch(()=>null):null;
     const screenshotPath=screenshot?await uploadScreenshot(token,job.ownerId,job.id,job.results.length+1,screenshot).catch(e=>{console.error("screenshot_storage_failed",e.message);return null}):null;
@@ -142,7 +121,7 @@ async function execute(job,token){
       await page.reload({waitUntil:"domcontentloaded",timeout:TIMEOUT}).catch(()=>{});
       refreshedRead=await readPage(page).catch(()=>null);
     }
-    job.results.push({url:target,status:response?.status()??null,snapshot,read:{initial:initialRead,buttonActions,afterRefresh:refreshedRead},timing,consoleErrors:consoleErrors.slice(0,20),failedRequests:failedRequests.slice(0,20),screenshotPath});
+    job.results.push({url:target,status:response?.status()??null,snapshot,read:{initial:initialRead,buttonActions:buttonActions.actions,actionPlanner:buttonActions.provider||"deterministic-fallback",afterRefresh:refreshedRead},timing,consoleErrors:consoleErrors.slice(0,20),failedRequests:failedRequests.slice(0,20),screenshotPath});
     if(job.mode==="deep"){
       const plan=await chooseNextPages({
         currentUrl:target,title:snapshot.title,headings:snapshot.headings,links:snapshot.links,bodyText:initialRead.text,
