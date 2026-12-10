@@ -15,7 +15,7 @@ class ScanRequest(BaseModel):
     max_pages: int = Field(default=5, ge=1, le=20)
     device: str = "desktop"
     auto_scroll: bool = True
-    screenshots: bool = True
+    screenshots: bool = False
 
 def authorize(value):
     if not API_KEY or value != f"Bearer {API_KEY}":
@@ -106,7 +106,8 @@ async def scan(req: ScanRequest, authorization: str = Header(default="")):
     authorize(authorization)
     await safe_url(req.url)
     job_id = str(uuid.uuid4())
-    JOBS[job_id] = {"id":job_id,"status":"queued","progress":0,"pages":0,"activity":"Queued"}
+    agent_id = "agent-" + uuid.uuid4().hex[:12]
+    JOBS[job_id] = {"id":job_id,"agent_id":agent_id,"isolation":"dedicated-browser-context","status":"queued","progress":0,"pages":0,"activity":"Queued"}
     asyncio.create_task(run_scan(job_id, req))
-    return {"id":job_id,"status":"queued"}
+    return {"id":job_id,"agent_id":agent_id,"isolation":"dedicated-browser-context","status":"queued"}
 
