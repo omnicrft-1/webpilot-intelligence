@@ -33,6 +33,16 @@ docker build -t webpilot-intelligence .
 docker run --rm -p 3000:3000 --env-file .env webpilot-intelligence
 ```
 
+## Autonomous AI (V1)
+
+Deep scans use the autonomous planner to choose up to two useful same-origin links per inspected page. Backend policy validates every candidate before navigation. If no AI provider is configured or all providers fail, deterministic same-origin selection is used.
+
+Configure provider secrets only in the Render Environment dashboard (or local `.env`): `AI_PROVIDER_ORDER`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `OPENAI_COMPAT_API_KEY`, `OPENAI_COMPAT_BASE_URL`, `OPENAI_COMPAT_MODEL`, and `AI_TIMEOUT_MS`. The default Gemini model is `gemini-2.5-flash`. The OpenAI-compatible adapter requires a compatible `/chat/completions` endpoint. Never commit secrets or send them to the browser.
+
+Authenticated provider status: `GET /api/ai/status`.
+
+Allowed autonomous actions are same-origin navigation, scrolling, DOM inspection and performance/error collection. Ad clicks, form submission, login, purchases, account changes, downloads/uploads, CAPTCHA/paywall bypass and destructive actions are blocked by policy.
+
 ## API
 - `GET /api/health` — public service health.
 - `POST /api/scan` — authenticated scan creation.
