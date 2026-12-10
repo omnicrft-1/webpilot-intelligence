@@ -1,46 +1,55 @@
 # WebPilot Intelligence
 
-A mobile-first website intelligence MVP built with Node.js, Express and Playwright Chromium.
+Mobile-first website intelligence MVP using Node.js, Express, Playwright Chromium and Supabase.
 
-## MVP features
+## Implemented
 - Quick scan and same-origin deep scan, capped at 100 pages.
-- Desktop and mobile viewport analysis.
-- Optional auto-scroll and screenshot capture.
-- Page title, description, language, headings, links, controls and image inventory.
-- Basic advertisement-marker detection using DOM selectors only.
-- Navigation timing, console errors and failed-request collection.
-- Optional one-time refresh of the first page.
-- HTTP/HTTPS URL validation with initial blocking of localhost and non-public DNS results.
+- Desktop/mobile viewport profiles.
+- Auto-scroll and controlled one-time refresh option.
+- Page metadata, headings, links, form controls and image inventory.
+- Basic ad-marker detection using DOM selectors only; never clicks ads.
+- Navigation timings, browser console errors and failed requests.
+- Supabase email/password authentication.
+- Per-user Row Level Security for scan jobs and scan events.
+- Persistent scan history in Supabase Postgres.
+- Private screenshot storage in Supabase Storage with expiring signed links.
+- Per-account limit of two concurrent scans.
 
 ## Run locally
-Requires Node.js 20+ and the Playwright Chromium runtime.
+Requires Node.js 20+ and Playwright Chromium.
 
 ```bash
+cp .env.example .env
 npm install
 npx playwright install chromium
 npm start
 ```
 
-Open http://localhost:3000.
+Open http://localhost:3000. Set the Supabase project URL and publishable key in `.env`.
 
 ## Docker
 ```bash
 docker build -t webpilot-intelligence .
-docker run --rm -p 3000:3000 webpilot-intelligence
+docker run --rm -p 3000:3000 --env-file .env webpilot-intelligence
 ```
 
 ## API
-- GET /api/health
-- POST /api/scan with JSON such as {"url":"https://example.com","mode":"quick","device":"desktop","maxPages":1}
-- GET /api/jobs
-- GET /api/jobs/:id
+- `GET /api/health` — public service health.
+- `POST /api/scan` — authenticated scan creation.
+- `GET /api/jobs` — authenticated user's scan history.
+- `GET /api/jobs/:id` — authenticated scan report and temporary screenshot links.
 
-Jobs currently live in process memory and are lost when the server restarts. Supabase persistence, authentication, durable screenshots and a background queue are later integration tasks.
+Send the Supabase access token as `Authorization: Bearer <access_token>`.
 
-## Safe scope and production hardening
+## Data and security
+The database uses RLS so authenticated users can access only their own scan jobs, events and screenshot objects. The publishable key is intended for client use; never put a Supabase service-role key in the browser or repository.
+
 Use only on websites you own or are authorized to assess. The scanner does not click advertisements, submit forms, attempt logins, bypass CAPTCHAs/paywalls or perform destructive actions.
 
-The URL validation is an initial SSRF safeguard, not a complete production security boundary. Before public production use, add authenticated access, per-user quotas, strict outbound network egress rules, DNS-rebinding-resistant connection controls, isolated browser workers, response-size limits and persistent job storage. Validate these controls with security testing before exposing the scanner publicly.
+The URL/DNS checks are an initial SSRF safeguard, not a complete production security boundary. Before unrestricted public production, add network-level egress restrictions and DNS-rebinding-resistant connection pinning, stronger abuse controls, browser worker isolation, durable queueing and operational monitoring. Render's free service may sleep when idle and has limited resources; large deep scans may need a paid worker tier, which must not be enabled without explicit cost approval.
 
 ## Architecture
-GitHub stores source code. Render is the intended Node/Playwright runtime. Supabase is the intended persistent database. Netlify can host a separately built static frontend; this MVP currently serves the dashboard directly from Express.
+- GitHub: source of truth and auto-deploy trigger.
+- Render: Node.js + Playwright API and dashboard host.
+- Supabase: authentication, Postgres scan history and private screenshot storage.
+- Cloudflare, Netlify, Zapier and Make remain optional integrations; no duplicate production stack is required for this MVP.
