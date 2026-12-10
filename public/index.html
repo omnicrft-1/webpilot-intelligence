@@ -9,7 +9,7 @@
 <section class="panel"><h2>Start a website scan</h2><p class="muted">Use only on websites you own or are authorized to assess. The scanner observes pages; it does not click ads or submit forms.</p>
 <form id="form"><label for="url">Website URL</label><div class="urlrow"><input id="url" type="url" placeholder="https://example.com" required><button id="start">Start scan ↗</button></div>
 <div class="grid"><div class="tile"><label for="mode">Scan mode</label><select id="mode"><option value="quick">Quick scan</option><option value="deep">Deep scan</option></select></div><div class="tile"><label for="device">Device</label><select id="device"><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select></div><div class="tile"><label for="max">Maximum pages</label><select id="max"><option>5</option><option>10</option><option selected>20</option><option>50</option><option>100</option></select></div></div>
-<div class="checks"><label><input id="scroll" type="checkbox" checked> Auto-scroll</label><label><input id="shots" type="checkbox" checked> Screenshots</label><label><input id="refresh" type="checkbox"> Controlled refresh</label></div></form></section>
+<div class="checks"><label><input id="scroll" type="checkbox" checked> Auto-scroll</label><label><input id="shots" type="checkbox" checked> Screenshots</label><label><input id="refresh" type="checkbox"> Controlled refresh</label></div></form><div style="margin-top:14px"><button id="scanBoth" class="secondary" type="button">Run both target URLs together</button></div></section>
 <section class="panel"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h2>Scan report</h2><span id="status" class="status">Ready</span></div><div class="stats"><div class="stat"><small class="muted">Pages scanned</small><strong id="pages">0</strong></div><div class="stat"><small class="muted">Ad markers</small><strong id="ads">0</strong></div><div class="stat"><small class="muted">Browser errors</small><strong id="errors">0</strong></div></div><div id="results" class="muted" style="margin-top:15px">Sign in to start scanning and view your reports.</div></section>
 <p class="muted">WebPilot Intelligence · MVP 0.2.0 · Playwright Chromium</p></main>
 <script>
@@ -22,6 +22,31 @@ el("signup").onclick=async()=>{try{const d=await authRequest("signup?redirect_to
 el("signout").onclick=()=>{setSession(null);el("results").textContent="Signed out."};
 async function api(path,options={}){if(!session?.access_token)throw Error("Sign in first.");const r=await fetch(API+path,{...options,headers:{...(options.headers||{}),Authorization:"Bearer "+session.access_token}});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d}
 el("form").addEventListener("submit",async e=>{e.preventDefault();el("start").disabled=true;el("status").textContent="Submitting…";try{const d=await api("/api/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url:el("url").value,mode:el("mode").value,device:el("device").value,maxPages:Number(el("max").value),autoScroll:el("scroll").checked,screenshots:el("shots").checked,controlledRefresh:el("refresh").checked})});if(timer)clearInterval(timer);timer=setInterval(()=>loadJob(d.id),1800);loadJob(d.id)}catch(e){el("status").textContent="Error";el("results").textContent=e.message;el("start").disabled=false}});
+let batchTimer=null;
+el("scanBoth").onclick=async()=>{
+ if(!session?.access_token){el("authStatus").textContent="Sign in first.";return}
+ const targets=["https://shorturl.at/JbrV0","https://asiafilm.org/4/d068aaa962b3f09112b1d49c3d0953ab"];
+ const payload=url=>({url,mode:el("mode").value,device:el("device").value,maxPages:Number(el("max").value),autoScroll:el("scroll").checked,screenshots:el("shots").checked,controlledRefresh:el("refresh").checked});
+ el("scanBoth").disabled=true;el("status").textContent="Starting both scans…";
+ try{
+  const started=await Promise.all(targets.map(url=>api("/api/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload(url))})));
+  if(batchTimer)clearInterval(batchTimer);
+  const poll=async()=>{
+   try{
+    const jobs=await Promise.all(started.map(j=>api("/api/jobs/"+j.id)));
+    const totalPages=jobs.reduce((n,j)=>n+(j.results?.length||j.summary?.pagesScanned||0),0);
+    const totalAds=jobs.reduce((n,j)=>n+(j.summary?.adMarkers||0),0);
+    const totalErrors=jobs.reduce((n,j)=>n+(j.summary?.browserErrors||0),0);
+    el("pages").textContent=totalPages;el("ads").textContent=totalAds;el("errors").textContent=totalErrors;
+    el("status").textContent="Both scans: "+jobs.map(j=>j.status).join(" / ");
+    el("results").innerHTML=jobs.map((j,i)=>'<article class="item"><h3>Target '+(i+1)+' · '+safe(j.status)+'</h3><small>'+safe(targets[i])+'</small><p class="muted">Pages: '+(j.results?.length||j.summary?.pagesScanned||0)+' · Progress: '+(j.progress||0)+'%</p></article>').join("");
+    if(jobs.every(j=>["completed","failed"].includes(j.status))){clearInterval(batchTimer);batchTimer=null;el("scanBoth").disabled=false;await loadHistory()}
+   }catch(e){el("status").textContent="Batch monitoring error";el("results").textContent=e.message;clearInterval(batchTimer);batchTimer=null;el("scanBoth").disabled=false}
+  };
+  await poll();
+  if(started.length)batchTimer=setInterval(poll,2200);
+ }catch(e){el("status").textContent="Could not start both scans";el("results").textContent=e.message;el("scanBoth").disabled=false}
+};
 async function loadHistory(){try{const list=await api("/api/jobs");el("results").innerHTML=list.map(j=>'<article class="item"><small>'+safe(j.url)+'</small><h3>'+safe(j.mode)+' · '+safe(j.status)+'</h3><small>'+safe(j.createdAt)+'</small></article>').join("")||"No scans yet. Start your first scan above."}catch(e){el("results").textContent=e.message}}
 async function loadJob(id){try{const j=await api("/api/jobs/"+id);el("status").textContent=j.status+" · "+(j.progress||0)+"%";el("pages").textContent=j.results?.length||j.summary?.pagesScanned||0;let ads=0,errors=0;(j.results||[]).forEach(p=>{ads+=p.snapshot?.adMarkers||0;errors+=(p.consoleErrors?.length||0)+(p.failedRequests?.length||0)+(p.error?1:0)});el("ads").textContent=ads||j.summary?.adMarkers||0;el("errors").textContent=errors||j.summary?.browserErrors||0;el("results").innerHTML=(j.results||[]).map(p=>'<article class="item"><small>'+safe(p.url)+'</small><h3>'+safe(p.snapshot?.title||p.error||"Page scanned")+'</h3><small>HTTP '+(p.status??"—")+' · '+(p.snapshot?.headings?.length||0)+' headings · '+(p.snapshot?.links?.length||0)+' links · '+(p.snapshot?.controls?.length||0)+' controls</small>'+(p.screenshotUrl?'<p><a href="'+safe(p.screenshotUrl)+'" target="_blank" rel="noopener">View screenshot</a></p>':'')+'</article>').join("")||"Scan is running…";if(["completed","failed"].includes(j.status)){clearInterval(timer);timer=null;el("start").disabled=false;await loadHistory()}}catch(e){el("status").textContent="Connection issue";el("results").textContent=e.message;el("start").disabled=false}}
 function safe(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
