@@ -108,9 +108,13 @@ async function execute(job,token){
    });
    try{
     const response=await page.goto(target,{waitUntil:"domcontentloaded",timeout:TIMEOUT});
-    if(job.autoScroll)await page.evaluate(async()=>{const step=Math.max(400,Math.floor(innerHeight*.75));for(let y=0;y<document.documentElement.scrollHeight;y+=step){scrollTo(0,y);await new Promise(r=>setTimeout(r,100))}scrollTo(0,0)});
+    if(job.autoScroll){
+      await page.evaluate(async()=>{const step=Math.max(400,Math.floor(innerHeight*.75));for(let y=0;y<document.documentElement.scrollHeight;y+=step){scrollTo(0,y);await new Promise(r=>setTimeout(r,100))}scrollTo(0,0)});
+      await addEvent({token},job.id,"browser_scroll",{url:target,completed:true});
+    }
     const snapshot=await inspect(page);
     const initialRead=await readPage(page);
+    await addEvent({token},job.id,"page_read",{url:target,title:initialRead.title,characters:initialRead.text.length});
     const buttonActions=await interactWithSafeButtons(page,initialRead.text);
     await addEvent({token},job.id,"browser_actions",{actions:buttonActions.actions,provider:buttonActions.provider,fallback:buttonActions.fallback});
     const timing=await page.evaluate(()=>{const n=performance.getEntriesByType("navigation")[0];return n?{responseMs:Math.round(n.responseStart),domContentLoadedMs:Math.round(n.domContentLoadedEventEnd),loadMs:Math.round(n.loadEventEnd)}:{}});
@@ -120,6 +124,7 @@ async function execute(job,token){
     if(job.refresh&&job.results.length===0){
       await page.reload({waitUntil:"domcontentloaded",timeout:TIMEOUT}).catch(()=>{});
       refreshedRead=await readPage(page).catch(()=>null);
+      await addEvent({token},job.id,"browser_refresh",{url:target,completed:true});
     }
     job.results.push({url:target,status:response?.status()??null,snapshot,read:{initial:initialRead,buttonActions:buttonActions.actions,actionPlanner:buttonActions.provider||"deterministic-fallback",afterRefresh:refreshedRead},timing,consoleErrors:consoleErrors.slice(0,20),failedRequests:failedRequests.slice(0,20),screenshotPath});
     if(job.mode==="deep"){
@@ -166,7 +171,7 @@ app.post("/api/scan",auth,async(req,res)=>{
   const active=activeByUser.get(req.user.id)||0;if(active>=2)return res.status(429).json({error:"Maximum two concurrent scans per account."});
   const url=await validateUrl(String(req.body?.url||""));
   const mode=req.body?.mode==="deep"?"deep":"quick";
-  const job={id:crypto.randomUUID(),ownerId:req.user.id,url,mode,device:req.body?.device==="mobile"?"mobile":"desktop",maxPages:Math.min(MAX_PAGES,Math.max(1,Number(req.body?.maxPages||(mode==="deep"?20:1)))),autoScroll:req.body?.autoScroll!==false,screenshots:req.body?.screenshots===true,refresh:req.body?.controlledRefresh===true,status:"queued",progress:0,createdAt:new Date().toISOString(),results:[]};
+  const job={id:crypto.randomUUID(),ownerId:req.user.id,url,mode,device:req.body?.device==="mobile"?"mobile":"desktop",maxPages:Math.min(MAX_PAGES,Math.max(1,Number(req.body?.maxPages||(mode==="deep"?20:1)))),autoScroll:req.body?.autoScroll!==false,screenshots:req.body?.screenshots===true,refresh:req.body?.controlledRefresh!==false,status:"queued",progress:0,createdAt:new Date().toISOString(),results:[]};
   const row={id:job.id,owner_id:req.user.id,submitted_url:url,normalized_url:url,scan_mode:mode,status:"queued",requested_options:{device:job.device,maxPages:job.maxPages,autoScroll:job.autoScroll,screenshots:job.screenshots,controlledRefresh:job.refresh}};
   await db(req,"scan_jobs","POST",row);
   jobs.set(job.id,job);activeByUser.set(req.user.id,active+1);
