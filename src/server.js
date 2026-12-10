@@ -45,6 +45,24 @@ async function db(req,table,method="GET",body=null,query=""){
 async function addEvent(req,scanId,type,data={}){
  try{await db(req,"scan_events","POST",{scan_id:scanId,event_type:type,event_data:data})}catch(e){console.error("event_write_failed",e.message)}
 }
+async function uploadScreenshot(token,ownerId,scanId,index,base64){
+ const objectPath=ownerId+"/"+scanId+"/page-"+index+".jpg";
+ const response=await fetch(SUPABASE_URL+"/storage/v1/object/webpilot-screenshots/"+objectPath,{
+  method:"POST",headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+token,"Content-Type":"image/jpeg","x-upsert":"true"},
+  body:Buffer.from(base64,"base64")
+ });
+ if(!response.ok)throw new Error("Screenshot upload failed: "+response.status);
+ return objectPath;
+}
+async function signedScreenshot(token,objectPath){
+ const response=await fetch(SUPABASE_URL+"/storage/v1/object/sign/webpilot-screenshots/"+objectPath,{
+  method:"POST",headers:{apikey:SUPABASE_KEY,Authorization:"Bearer "+token,"Content-Type":"application/json"},
+  body:JSON.stringify({expiresIn:3600})
+ });
+ if(!response.ok)return null;
+ const data=await response.json();
+ return data.signedURL?.startsWith("http")?data.signedURL:SUPABASE_URL+"/storage/v1"+data.signedURL;
+}
 async function inspect(page){
  return page.evaluate(()=>{
   const label=e=>(e.innerText||e.getAttribute("aria-label")||e.getAttribute("title")||"").trim().slice(0,200);
@@ -80,7 +98,8 @@ async function execute(job,token){
     const snapshot=await inspect(page);
     const timing=await page.evaluate(()=>{const n=performance.getEntriesByType("navigation")[0];return n?{responseMs:Math.round(n.responseStart),domContentLoadedMs:Math.round(n.domContentLoadedEventEnd),loadMs:Math.round(n.loadEventEnd)}:{}});
     const screenshot=job.screenshots?await page.screenshot({type:"jpeg",quality:55}).then(b=>b.toString("base64")).catch(()=>null):null;
-    job.results.push({url:target,status:response?.status()??null,snapshot,timing,consoleErrors:consoleErrors.slice(0,20),failedRequests:failedRequests.slice(0,20),screenshot});
+    const screenshotPath=screenshot?await uploadScreenshot(token,job.ownerId,job.id,job.results.length+1,screenshot).catch(e=>{console.error("screenshot_storage_failed",e.message);return null}):null;
+    job.results.push({url:target,status:response?.status()??null,snapshot,timing,consoleErrors:consoleErrors.slice(0,20),failedRequests:failedRequests.slice(0,20),screenshotPath});
     if(job.mode==="deep")for(const item of snapshot.links){try{const u=new URL(item.href);if(u.origin===origin&&!visited.has(u.toString())&&queue.length<MAX_PAGES*3)queue.push(u.toString())}catch{}}
     if(job.refresh&&job.results.length===1)await page.reload({waitUntil:"domcontentloaded",timeout:TIMEOUT}).catch(()=>{});
    }catch(e){job.results.push({url:target,error:String(e.message||e).slice(0,400)})}
@@ -89,7 +108,7 @@ async function execute(job,token){
    await updateJob(job,token,"running",null);
   }
   job.status="completed";job.progress=100;
-  const safeResult=job.results.map(({screenshot,...rest})=>rest);
+  const safeResult=job.results;
   await updateJob(job,token,"completed",{pages:safeResult,summary:{pagesScanned:safeResult.length,adMarkers:safeResult.reduce((n,p)=>n+(p.snapshot?.adMarkers||0),0),browserErrors:safeResult.reduce((n,p)=>n+(p.consoleErrors?.length||0)+(p.failedRequests?.length||0),0)}});
   await addEvent({token},job.id,"scan_completed",{pages:job.results.length});
  }catch(e){
@@ -132,7 +151,9 @@ app.get("/api/jobs/:id",auth,async(req,res)=>{
   const rows=await db(req,"scan_jobs","GET",null,"?id=eq."+encodeURIComponent(req.params.id)+"&select=*");
   if(!rows.length)return res.status(404).json({error:"Scan job not found"});
   const local=jobs.get(req.params.id),row=rows[0],saved=row.result||{};
-  res.json({id:row.id,url:row.submitted_url,mode:row.scan_mode,status:row.status,createdAt:row.created_at,completedAt:row.completed_at,progress:row.status==="completed"?100:local?.progress||0,results:local?.results||saved.pages||[],summary:saved.summary||null,error:row.error_message||local?.error||null});
+  const results=local?.results||saved.pages||[];
+  for(const item of results){if(item.screenshotPath)item.screenshotUrl=await signedScreenshot(req.token,item.screenshotPath)}
+  res.json({id:row.id,url:row.submitted_url,mode:row.scan_mode,status:row.status,createdAt:row.created_at,completedAt:row.completed_at,progress:row.status==="completed"?100:local?.progress||0,results,summary:saved.summary||null,error:row.error_message||local?.error||null});
  }catch(e){res.status(500).json({error:e.message})}
 });
 app.listen(PORT,"0.0.0.0",()=>console.log("WebPilot API listening on "+PORT));
